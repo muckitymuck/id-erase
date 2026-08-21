@@ -1,0 +1,22 @@
+{
+  "name": "id-erase",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "user": "ubuntu",
+  "install": "./scripts/cloud-agent-install.sh",
+  "start": "./scripts/cloud-agent-start.sh",
+  "ports": [
+    {
+      "name": "erasure-executor",
+      "port": 8080
+    }
+  ],
+  "terminals": [
+    {
+      "name": "erasure-executor",
+      "description": "FastAPI erasure-executor on :8080. Postgres is started by the start script.",
+      "command": "source /workspace/.venv/bin/activate && export ERASURE_EXECUTOR_CONFIG=/workspace/config/executor.config.yaml ERASURE_EXECUTOR_AUTO_CREATE_SCHEMA=true DATABASE_URL=postgresql+psycopg://erasure:erasure@localhost:5432/erasure EXECUTOR_TOKEN=dev-token-change-me PII_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 AGENT_EMAIL_ADDRESS=agent@localhost AGENT_EMAIL_IMAP_HOST=localhost AGENT_EMAIL_SMTP_HOST=localhost AGENT_EMAIL_SMTP_PORT=1025 AGENT_EMAIL_PASSWORD=unused && uvicorn erasure_executor.main:app --host 0.0.0.0 --port 8080"
+    }
+  ]
+}
