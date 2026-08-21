@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Per-boot Cloud Agent start. Must exit 0 so Slack/web agents can boot.
-# Starts PostgreSQL when the cluster exists; otherwise skips (unit tests
-# still run). Recreates the /plans and /artifacts paths the executor config
-# hard-codes from docker-compose.
-set -euo pipefail
+# Per-boot Cloud Agent start. MUST exit 0: a non-zero status is reported in
+# Slack as "The agent failed to start."
+#
+# Starts PostgreSQL when a cluster exists; otherwise skips. Recreates the
+# /plans and /artifacts paths the executor config hard-codes from compose.
+set -u
 
-if [ ! -e /plans ]; then
-  sudo ln -sfn /workspace/workspace-template/plans /plans
+ROOT="/workspace"
+if [ ! -d "$ROOT" ]; then
+  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fi
-sudo mkdir -p /artifacts
+
+sudo ln -sfn "$ROOT/workspace-template/plans" /plans || true
+sudo mkdir -p /artifacts || true
 sudo chown -R "$(id -u)":"$(id -g)" /artifacts || true
 
 if ! command -v pg_ctlcluster >/dev/null 2>&1; then
@@ -20,19 +24,26 @@ if [ -z "${cluster_line}" ]; then
   exit 0
 fi
 
-# shellcheck disable=SC2086
-if ! pg_isready -q; then
-  sudo pg_ctlcluster ${cluster_line} start
+if ! pg_isready -q 2>/dev/null; then
+  # shellcheck disable=SC2086
+  sudo pg_ctlcluster ${cluster_line} start || true
 fi
 
-if ! pg_isready -q; then
-  echo "PostgreSQL did not become ready" >&2
-  exit 1
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  pg_isready -q 2>/dev/null && break
+  sleep 1
+done
+
+if ! pg_isready -q 2>/dev/null; then
+  echo "PostgreSQL did not become ready; continuing without DB" >&2
+  exit 0
 fi
 
-if ! sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='erasure'" | grep -q 1; then
-  sudo -u postgres psql -c "CREATE ROLE erasure LOGIN PASSWORD 'erasure'"
+if ! sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='erasure'" 2>/dev/null | grep -q 1; then
+  sudo -u postgres psql -c "CREATE ROLE erasure LOGIN PASSWORD 'erasure'" || true
 fi
-if ! sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='erasure'" | grep -q 1; then
-  sudo -u postgres createdb -O erasure erasure
+if ! sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='erasure'" 2>/dev/null | grep -q 1; then
+  sudo -u postgres createdb -O erasure erasure || true
 fi
+
+exit 0
