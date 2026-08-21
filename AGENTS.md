@@ -9,24 +9,21 @@ and each package's `pyproject.toml`; docs are in `prelim-*.md` and `.claude/*.md
 
 ### Environment model
 
-Cloud Agents (including Slack `@Cursor` runs) use `.cursor/environment.json` when that file
-exists on the checked-out revision. That config builds `.cursor/Dockerfile` (Ubuntu 24.04 with
-Python 3.12, `python3.12-venv`, and PostgreSQL), then runs:
+Cloud Agents (including Slack `@Cursor`) use `.cursor/environment.json` on the checked-out
+revision. Keep that file **minimal**: `install` + `start` only. A Dockerfile/`ports`/`terminals`
+block in this file has caused Slack `@Cursor` to report **The agent failed to start** (the
+agent is never created, so it will not show up in cursor.com/agents). `.cursor/Dockerfile` is
+kept as optional reference and is **not** referenced from `environment.json`.
 
 - `install`: `./scripts/cloud-agent-install.sh` — creates `.venv` and installs both packages.
-  On Cursor's **default** image (no Dockerfile yet) `python3 -m venv` fails because `ensurepip`
-  / `python3.12-venv` is missing; the script installs that package and retries. A previous
-  pip-only update script without this fallback is what made Slack agents report **failed to start**.
-- `start`: `./scripts/cloud-agent-start.sh` — idempotent. Starts Postgres when a cluster
-  exists, creates role/db `erasure`, and recreates `/plans` + `/artifacts`. If Postgres is not
-  installed, it exits 0 so the agent can still boot (unit tests do not need the database).
-- `terminals`: `erasure-executor` uvicorn on `:8080`.
+  On Cursor's default Ubuntu image `python3 -m venv` fails because `python3.12-venv` /
+  `ensurepip` is missing; the script apt-installs it and retries.
+- `start`: `./scripts/cloud-agent-start.sh` — **must exit 0**. Starts Postgres when a cluster
+  exists; otherwise continues without a DB. Recreates `/plans` + `/artifacts`.
 
-Do not put `python3 -m venv .venv` in install without the apt fallback: Slack/web agents that
-boot from the default Ubuntu image will fail during setup.
-
-After `install` has run, `source /workspace/.venv/bin/activate`. The Dockerfile already
-contains `postgresql`, `python3.12-venv`, `build-essential`, and `libpq-dev`.
+After `install` has run, `source /workspace/.venv/bin/activate`. Start the executor yourself
+with the uvicorn command in the next section (it is not auto-started, so a hung/failed server
+cannot block Slack boot).
 
 ### Starting services (start script does this on boot; rerun only if you killed them)
 
