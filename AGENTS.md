@@ -7,19 +7,28 @@ under `packages/` — `erasure-executor` (FastAPI service + run engine) and `era
 (the `id-erase` operator CLI). The canonical run/test commands live in the root `Makefile`
 and each package's `pyproject.toml`; docs are in `prelim-*.md` and `.claude/*.md`.
 
-### Environment model (native, not Docker)
+### Environment model
 
-Docker is **not** installed in the Cloud VM, so the `Makefile`/`docker-compose.yml` flow does
-not apply here. Instead the dev environment runs **natively**:
+Cloud Agents (including Slack `@Cursor` runs) use `.cursor/environment.json` when that file
+exists on the checked-out revision. That config builds `.cursor/Dockerfile` (Ubuntu 24.04 with
+Python 3.12, `python3.12-venv`, and PostgreSQL), then runs:
 
-- Python deps live in a venv at `/workspace/.venv` (Python 3.12; both packages installed
-  editable with their `test`/`lint` extras). The startup update script refreshes this venv, so
-  you normally don't reinstall anything — just `source /workspace/.venv/bin/activate`.
-- System packages installed once during setup (persisted in the snapshot, **not** in the update
-  script): `postgresql-16`, `python3.12-venv`, `build-essential`, `libpq-dev`, plus the
-  Playwright Chromium browser under `~/.cache/ms-playwright`.
+- `install`: `./scripts/cloud-agent-install.sh` — creates `.venv` and installs both packages.
+  On Cursor's **default** image (no Dockerfile yet) `python3 -m venv` fails because `ensurepip`
+  / `python3.12-venv` is missing; the script installs that package and retries. A previous
+  pip-only update script without this fallback is what made Slack agents report **failed to start**.
+- `start`: `./scripts/cloud-agent-start.sh` — idempotent. Starts Postgres when a cluster
+  exists, creates role/db `erasure`, and recreates `/plans` + `/artifacts`. If Postgres is not
+  installed, it exits 0 so the agent can still boot (unit tests do not need the database).
+- `terminals`: `erasure-executor` uvicorn on `:8080`.
 
-### Starting services (do this per boot — the update script never starts services)
+Do not put `python3 -m venv .venv` in install without the apt fallback: Slack/web agents that
+boot from the default Ubuntu image will fail during setup.
+
+After `install` has run, `source /workspace/.venv/bin/activate`. The Dockerfile already
+contains `postgresql`, `python3.12-venv`, `build-essential`, and `libpq-dev`.
+
+### Starting services (start script does this on boot; rerun only if you killed them)
 
 1. **PostgreSQL** (role/db/password all `erasure`, already created and persisted):
    ```bash
