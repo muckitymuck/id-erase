@@ -216,13 +216,19 @@ def _execute_scrape_rendered(task_input: dict[str, Any], ctx: TaskExecutionConte
                 # Prefer structured data when the plan points at a JSON-LD block.
                 json_ld_selector = extract_selectors.get("json_ld")
                 if json_ld_selector:
-                    node = await page.query_selector(json_ld_selector)
-                    if node is None:
+                    nodes = await page.query_selector_all(json_ld_selector)
+                    if not nodes:
                         raise TaskExecutionError(
                             f"browser.json_ld_not_found url={url} selector={json_ld_selector}",
                             transient=False,
                         )
-                    extracted.update(_json_ld_persons_to_fields(await node.text_content() or ""))
+                    # Brokers differ: Spokeo puts every Person in one block, while
+                    # FastPeopleSearch emits one block per person, so aggregate.
+                    for node in nodes:
+                        for key, values in _json_ld_persons_to_fields(
+                            await node.text_content() or ""
+                        ).items():
+                            extracted.setdefault(key, []).extend(values)
 
                 # A "fields" sub-dict holds CSS selectors; without one, and with no
                 # json_ld key, the whole mapping is treated as selectors as before.
@@ -574,6 +580,11 @@ def _execute_match_identity(task_input: dict[str, Any], ctx: TaskExecutionContex
         return {"matched": [], "all_results": [], "count": 0}
 
     threshold = float(task_input.get("threshold", ctx.config.policy.confidence_threshold))
+    # Confidence is normalised over the fields a listing actually provides, so a
+    # listing carrying only a name scores 1.0 against any namesake. Requiring
+    # corroboration from a second field is what keeps sparse listings — common in
+    # "related people" blocks — from being accepted as the subject.
+    min_matched_fields = int(task_input.get("min_matched_fields", 2))
     llm_threshold_low = float(task_input.get("llm_threshold_low", 0.4))
     llm_threshold_high = float(task_input.get("llm_threshold_high", 0.8))
 
@@ -587,11 +598,15 @@ def _execute_match_identity(task_input: dict[str, Any], ctx: TaskExecutionContex
             continue
         match_result = heuristic_match(listing, profile_data)
 
+        enough_evidence = len(match_result.matched_fields) >= min_matched_fields
+
         result_dict = {
             "listing": listing,
             "confidence": match_result.confidence,
             "matched_fields": match_result.matched_fields,
-            "above_threshold": match_result.confidence >= threshold,
+            "matched_field_count": len(match_result.matched_fields),
+            "enough_evidence": enough_evidence,
+            "above_threshold": match_result.confidence >= threshold and enough_evidence,
         }
 
         # LLM verification for borderline cases
@@ -602,7 +617,9 @@ def _execute_match_identity(task_input: dict[str, Any], ctx: TaskExecutionContex
                     result_dict["llm_verified"] = llm_result.get("is_match", False)
                     result_dict["llm_confidence"] = llm_result.get("confidence", match_result.confidence)
                     result_dict["confidence"] = llm_result.get("confidence", match_result.confidence)
-                    result_dict["above_threshold"] = result_dict["confidence"] >= threshold
+                    result_dict["above_threshold"] = (
+                        result_dict["confidence"] >= threshold and enough_evidence
+                    )
                 except Exception:
                     logger.exception("match.identity llm_verify failed, using heuristic score")
 
@@ -631,7 +648,8 @@ def _json_ld_persons_to_fields(raw: str) -> dict[str, list[str]]:
         return {}
 
     if isinstance(data, dict):
-        data = data.get("itemListElement") or [data]
+        # ItemList wrapper, schema.org @graph, or a single bare object.
+        data = data.get("itemListElement") or data.get("@graph") or [data]
     if not isinstance(data, list):
         return {}
 

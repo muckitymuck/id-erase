@@ -32,14 +32,13 @@ tasks:
     type: scrape.rendered
     input:
       target_id: fastpeoplesearch
-      url_template: "/name/{{profile.first_name}}-{{profile.last_name}}_{{profile.city}}-{{profile.state}}"
+      url_template: "/name/{{profile.first_name}}-{{profile.last_name}}_{{profile.city_slug}}-{{profile.state}}"
       wait_for: ".search-results, .people-list, [data-results]"
+      # Verified against live markup 2026-09-08. Each result is emitted as its
+      # own schema.org Person block, so read the structured data instead of
+      # guessing at CSS classes.
       extract:
-        fields:
-          names: ".card-title, .people-name, h2 a"
-          locations: ".card-location, .people-location"
-          ages: ".card-age, .people-age"
-          profile_urls: ".card-title a @href, .people-name a @href"
+        json_ld: 'script[type="application/ld+json"]'
       screenshot: true
     timeout_ms: 30000
 

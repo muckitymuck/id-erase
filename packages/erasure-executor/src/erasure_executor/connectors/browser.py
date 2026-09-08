@@ -233,7 +233,10 @@ class BrowserConnector:
             raise RobotsTxtBlocked(f"robots.txt disallows access: {url}")
 
         page = await self._new_page()
-        response = await page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+        # Not "networkidle": ad-supported broker sites poll continuously and never
+        # go idle, so that condition times out even though the page has rendered.
+        # Readiness is expressed by the caller's wait_for selector instead.
+        response = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
         status = response.status if response else 0
 
         if wait_for:

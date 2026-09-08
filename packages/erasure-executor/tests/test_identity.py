@@ -294,3 +294,77 @@ def test_heuristic_borderline_needs_llm():
     result = heuristic_match(listing, profile)
     # Partial name match + good location — borderline
     assert 0.3 <= result.confidence <= 0.9
+
+
+# ---------------------------------------------------------------------------
+# Sparse listings must not be accepted on a name alone
+# ---------------------------------------------------------------------------
+
+SUBJECT = {
+    "full_name": "John Smith",
+    "aliases": [],
+    "addresses": [{"city": "Chicago", "state": "IL", "current": True}],
+    "phone_numbers": [],
+    "relatives": [],
+}
+
+
+def test_name_only_listing_scores_perfectly():
+    """Documents why the corroboration guard exists.
+
+    Confidence is normalised over the fields a listing supplies, so a listing
+    with only a name divides 0.35 by 0.35 and scores 1.0 against any namesake.
+    """
+    result = heuristic_match({"name": "John Smith"}, SUBJECT)
+
+    assert result.confidence == 1.0
+    assert list(result.matched_fields) == ["name"]
+
+
+def _run_match(listings, **task_overrides):
+    from types import SimpleNamespace
+
+    from erasure_executor.tasks.registry import TaskExecutionContext, _execute_match_identity
+
+    ctx = TaskExecutionContext(
+        config=SimpleNamespace(
+            policy=SimpleNamespace(confidence_threshold=0.8),
+            llm=SimpleNamespace(provider="mock"),
+        ),
+        params={},
+        targets={},
+        state={"profile_data": SUBJECT, "found": listings},
+    )
+    task_input = {"profile_id": "p1", "listings_ref": "found", **task_overrides}
+    return _execute_match_identity(task_input, ctx, timeout_ms=1000)
+
+
+def test_match_rejects_name_only_listing():
+    """A namesake with no corroborating field must not be accepted."""
+    out = _run_match([{"name": "John Smith"}])
+
+    assert out["count"] == 0
+    assert out["all_results"][0]["confidence"] == 1.0
+    assert out["all_results"][0]["above_threshold"] is False
+    assert out["all_results"][0]["enough_evidence"] is False
+
+
+def test_match_accepts_name_plus_location():
+    out = _run_match([{"name": "John Smith", "location": "Chicago, IL"}])
+
+    assert out["count"] == 1
+    assert out["all_results"][0]["above_threshold"] is True
+    assert out["all_results"][0]["matched_field_count"] == 2
+
+
+def test_match_still_rejects_namesake_in_wrong_city():
+    out = _run_match([{"name": "John Smith", "location": "Houston, TX"}])
+
+    assert out["count"] == 0
+
+
+def test_match_min_matched_fields_is_configurable():
+    """A plan may opt into single-field matching explicitly."""
+    out = _run_match([{"name": "John Smith"}], min_matched_fields=1)
+
+    assert out["count"] == 1
