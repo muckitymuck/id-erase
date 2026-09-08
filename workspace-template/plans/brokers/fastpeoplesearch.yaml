@@ -14,14 +14,17 @@ targets:
 params_schema:
   type: object
   properties:
-    full_name: {type: string}
-    first_name: {type: string}
-    last_name: {type: string}
-    city: {type: string}
-    state: {type: string}
-    profile_id: {type: string}
-    agent_email: {type: string}
-  required: [full_name, city, state, profile_id, agent_email]
+    profile_id:
+      type: string
+      description: PII profile ID. Identity fields are decrypted from the vault
+        at run time and exposed to templates as {{profile.*}}, so no PII is
+        stored in the run's params.
+    agent_email:
+      type: string
+      description: Agent email address used for opt-out correspondence
+  required:
+    - profile_id
+    - agent_email
 
 tasks:
   - id: search_listing
@@ -29,7 +32,7 @@ tasks:
     type: scrape.rendered
     input:
       target_id: fastpeoplesearch
-      url_template: "/name/{{params.first_name}}-{{params.last_name}}_{{params.city}}-{{params.state}}"
+      url_template: "/name/{{profile.first_name}}-{{profile.last_name}}_{{profile.city}}-{{profile.state}}"
       wait_for: ".search-results, .people-list, [data-results]"
       extract:
         fields:

@@ -15,13 +15,17 @@ targets:
 params_schema:
   type: object
   properties:
-    full_name: {type: string}
-    first_name: {type: string}
-    last_name: {type: string}
-    date_of_birth: {type: string, description: "YYYY-MM-DD"}
-    profile_id: {type: string}
-    agent_email: {type: string}
-  required: [full_name, date_of_birth, profile_id, agent_email]
+    profile_id:
+      type: string
+      description: PII profile ID. Identity fields are decrypted from the vault
+        at run time and exposed to templates as {{profile.*}}, so no PII is
+        stored in the run's params.
+    agent_email:
+      type: string
+      description: Agent email address used for opt-out correspondence
+  required:
+    - profile_id
+    - agent_email
 
 tasks:
   - id: submit_optout

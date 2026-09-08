@@ -42,3 +42,37 @@ class PIIVault:
         """SHA-256 hash for change detection without decryption."""
         canonical = json.dumps(profile_data, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def profile_template_view(profile_data: dict) -> dict:
+    """Flatten a decrypted profile into the fields broker plans reference.
+
+    Plans template against `{{profile.first_name}}` and friends so that run
+    params only ever carry a profile_id. Keeping this derivation in one place
+    means PII is reconstructed at execution time and never persisted with the
+    run.
+    """
+    full_name = str(profile_data.get("full_name") or "").strip()
+    parts = full_name.split()
+    first_name = parts[0] if parts else ""
+    last_name = parts[-1] if len(parts) > 1 else ""
+
+    addresses = profile_data.get("addresses") or []
+    current = next(
+        (a for a in addresses if isinstance(a, dict) and a.get("current")),
+        addresses[0] if addresses and isinstance(addresses[0], dict) else {},
+    )
+
+    emails = profile_data.get("email_addresses") or []
+
+    return {
+        "full_name": full_name,
+        "first_name": first_name,
+        "last_name": last_name,
+        "city": str(current.get("city") or ""),
+        "state": str(current.get("state") or ""),
+        "street": str(current.get("street") or ""),
+        "zip": str(current.get("zip") or current.get("postal_code") or ""),
+        "date_of_birth": str(profile_data.get("date_of_birth") or ""),
+        "email": str(emails[0]) if emails else "",
+    }

@@ -47,6 +47,35 @@ def test_plan_has_params_schema(broker_id):
     assert "profile_id" in required
 
 
+PII_PARAM_FIELDS = (
+    "full_name", "first_name", "last_name", "city", "state",
+    "date_of_birth", "birth_year", "street", "zip",
+)
+
+
+@pytest.mark.parametrize("broker_id", EXPECTED_BROKERS)
+def test_plan_params_carry_no_pii(broker_id):
+    """No plan may accept raw PII as a run param.
+
+    api.py persists run params to runs.params_json in cleartext, so identity
+    fields must be decrypted from the vault at execution time instead.
+    """
+    plan = _load_plan(broker_id)
+    properties = plan.params_schema.get("properties", {})
+    leaked = sorted(set(properties) & set(PII_PARAM_FIELDS))
+    assert not leaked, f"{broker_id} accepts PII as run params: {leaked}"
+
+
+@pytest.mark.parametrize("broker_id", EXPECTED_BROKERS)
+def test_plan_pii_templates_use_profile_namespace(broker_id):
+    """Plans must reference {{profile.*}} for identity, never {{params.*}}."""
+    raw_text = (PLANS_DIR / f"{broker_id}.yaml").read_text(encoding="utf-8")
+    for pii_field in PII_PARAM_FIELDS:
+        assert f"{{{{params.{pii_field}}}}}" not in raw_text, (
+            f"{broker_id} templates params.{pii_field}; use profile.{pii_field}"
+        )
+
+
 @pytest.mark.parametrize("broker_id", EXPECTED_BROKERS)
 def test_plan_task_ids_unique(broker_id):
     """All task IDs within a plan should be unique."""

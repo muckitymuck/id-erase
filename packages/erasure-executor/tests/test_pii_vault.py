@@ -3,7 +3,7 @@
 import os
 import pytest
 
-from erasure_executor.engine.pii_vault import PIIVault
+from erasure_executor.engine.pii_vault import PIIVault, profile_template_view
 
 
 SAMPLE_PROFILE = {
@@ -72,3 +72,60 @@ def test_encrypt_produces_different_ciphertext():
     ct2, iv2, _ = vault.encrypt(SAMPLE_PROFILE)
     # Different IVs should produce different ciphertext
     assert iv1 != iv2
+
+
+# ---------------------------------------------------------------------------
+# profile_template_view — the {{profile.*}} namespace plans render against
+# ---------------------------------------------------------------------------
+
+def test_profile_template_view_flattens_name_and_address():
+    view = profile_template_view(SAMPLE_PROFILE)
+
+    assert view["full_name"] == "Jane Doe"
+    assert view["first_name"] == "Jane"
+    assert view["last_name"] == "Doe"
+    assert view["city"] == "Chicago"
+    assert view["state"] == "IL"
+    assert view["zip"] == "60601"
+    assert view["date_of_birth"] == "1985-03-15"
+    assert view["email"] == "jane.doe@example.com"
+
+
+def test_profile_template_view_prefers_current_address():
+    profile = {
+        "full_name": "Jane Doe",
+        "addresses": [
+            {"city": "Boston", "state": "MA", "current": False},
+            {"city": "Chicago", "state": "IL", "current": True},
+        ],
+    }
+    view = profile_template_view(profile)
+
+    assert view["city"] == "Chicago"
+    assert view["state"] == "IL"
+
+
+def test_profile_template_view_falls_back_to_first_address():
+    profile = {
+        "full_name": "Jane Doe",
+        "addresses": [{"city": "Boston", "state": "MA"}],
+    }
+    assert profile_template_view(profile)["city"] == "Boston"
+
+
+def test_profile_template_view_handles_middle_name():
+    view = profile_template_view({"full_name": "Jane Marie Doe"})
+
+    assert view["first_name"] == "Jane"
+    assert view["last_name"] == "Doe"
+
+
+def test_profile_template_view_handles_sparse_profile():
+    """A profile with no addresses must render empty strings, not raise."""
+    view = profile_template_view({"full_name": "Cher"})
+
+    assert view["first_name"] == "Cher"
+    assert view["last_name"] == ""
+    assert view["city"] == ""
+    assert view["state"] == ""
+    assert view["email"] == ""

@@ -17,28 +17,15 @@ targets:
 params_schema:
   type: object
   properties:
-    full_name:
-      type: string
-      description: Full legal name of the person
-    first_name:
-      type: string
-    last_name:
-      type: string
-    city:
-      type: string
-    state:
-      type: string
-      description: Two-letter state abbreviation
     profile_id:
       type: string
-      description: PII profile ID for identity matching
+      description: PII profile ID. Identity fields are decrypted from the vault
+        at run time and exposed to templates as {{profile.*}}, so no PII is
+        stored in the run's params.
     agent_email:
       type: string
-      description: Agent email address for opt-out verification
+      description: Agent email address used for opt-out correspondence
   required:
-    - full_name
-    - city
-    - state
     - profile_id
     - agent_email
 
@@ -51,7 +38,7 @@ tasks:
     type: scrape.rendered
     input:
       target_id: spokeo
-      url_template: "/{{params.first_name}}-{{params.last_name}}/{{params.city}}/{{params.state}}"
+      url_template: "/{{profile.first_name}}-{{profile.last_name}}/{{profile.city}}/{{profile.state}}"
       wait_for: ".search-results, .result-card, [data-search-results]"
       extract:
         fields:

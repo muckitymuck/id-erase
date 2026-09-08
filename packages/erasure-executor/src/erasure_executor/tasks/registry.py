@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import jsonschema
@@ -23,12 +23,24 @@ class TaskExecutionContext:
     params: dict[str, Any]
     targets: dict[str, dict[str, Any]]
     state: dict[str, Any]
+    # Decrypted at run start from params.profile_id and never persisted, so run
+    # params carry only the id. Empty when the run has no profile.
+    profile: dict[str, Any] = field(default_factory=dict)
+
+
+def _template_context(ctx: TaskExecutionContext) -> dict[str, Any]:
+    return {
+        "params": ctx.params,
+        "targets": ctx.targets,
+        "state": ctx.state,
+        "profile": ctx.profile,
+    }
 
 
 def _value_from_ref(ref: str, ctx: TaskExecutionContext) -> Any:
     if ref in ctx.state:
         return ctx.state[ref]
-    value = get_path({"params": ctx.params, "targets": ctx.targets, "state": ctx.state}, ref)
+    value = get_path(_template_context(ctx), ref)
     if value is not None:
         return value
     return None
@@ -1116,7 +1128,7 @@ def execute_task(
     idempotent: bool,
     retry: RetryPolicy,
 ) -> dict[str, Any]:
-    resolved_input = resolve_value(task_input, {"params": ctx.params, "targets": ctx.targets, "state": ctx.state})
+    resolved_input = resolve_value(task_input, _template_context(ctx))
 
     def _do() -> dict[str, Any]:
         start = time.perf_counter()

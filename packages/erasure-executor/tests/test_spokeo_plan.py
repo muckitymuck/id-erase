@@ -59,15 +59,23 @@ def test_spokeo_plan_task_dependencies():
 
 
 def test_spokeo_plan_params_schema():
-    """Plan should define required parameters."""
+    """Plan should require only the profile reference, never raw PII.
+
+    Run params are persisted to runs.params_json in cleartext, so identity
+    fields must be resolved from the encrypted vault at execution time and
+    referenced as {{profile.*}} rather than passed in.
+    """
     raw = yaml.safe_load(SPOKEO_PLAN_PATH.read_text(encoding="utf-8"))
     plan = ErasurePlan(**raw)
 
     assert plan.params_schema is not None
     required = plan.params_schema.get("required", [])
-    assert "full_name" in required
     assert "profile_id" in required
     assert "agent_email" in required
+
+    properties = plan.params_schema.get("properties", {})
+    for pii_field in ("full_name", "first_name", "last_name", "city", "state", "date_of_birth"):
+        assert pii_field not in properties, f"{pii_field} must come from the vault, not run params"
 
 
 def test_spokeo_plan_task_types():

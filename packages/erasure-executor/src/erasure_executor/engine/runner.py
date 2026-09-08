@@ -11,8 +11,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from erasure_executor.config import ExecutorConfig
-from erasure_executor.db.models import Run, RunApproval, RunTask
+from erasure_executor.db.models import PIIProfile, Run, RunApproval, RunTask
 from erasure_executor.engine.artifacts import persist_artifact
+from erasure_executor.engine.pii_vault import PIIVault, profile_template_view
 from erasure_executor.engine.plans import hash_plan, load_plan
 from erasure_executor.engine.retries import RetryPolicy
 from erasure_executor.metrics import APPROVALS_PENDING, RUNS_FINISHED, SCANS_TOTAL, TASK_DURATION
@@ -152,6 +153,22 @@ class Runner:
             return method not in HTTP_SAFE_METHODS
         return False
 
+    def _load_profile_data(self, session: Session, params: dict[str, Any]) -> dict[str, Any] | None:
+        """Decrypt the PII profile named by params.profile_id, if there is one."""
+        profile_id = params.get("profile_id")
+        if not profile_id:
+            return None
+
+        row = session.query(PIIProfile).filter(PIIProfile.profile_id == profile_id).one_or_none()
+        if row is None:
+            raise RuntimeError(f"profile not found: {profile_id}")
+
+        if not self._config.pii.encryption_key:
+            raise RuntimeError("pii.encryption_key is not configured; cannot decrypt profile")
+
+        vault = PIIVault.from_hex(self._config.pii.encryption_key)
+        return vault.decrypt(row.encrypted_data, row.encryption_iv, row.encryption_tag)
+
     def _process_once(self) -> None:
         with self._session_factory() as session:
             pending_count = session.query(RunApproval).filter(RunApproval.status == "pending").count()
@@ -211,6 +228,15 @@ class Runner:
         for row in existing:
             if row.output_json is not None:
                 state[row.task_id] = row.output_json
+
+        # Decrypt the profile once per run. Plans reference {{profile.*}} so that
+        # run params only carry profile_id and no PII is written to params_json.
+        # match.identity reads the full profile from state.profile_data.
+        profile_data = self._load_profile_data(session, run.params_json or {})
+        profile_view: dict[str, Any] = {}
+        if profile_data:
+            state["profile_data"] = profile_data
+            profile_view = profile_template_view(profile_data)
 
         try:
             for index, task in enumerate(plan.tasks):
@@ -290,6 +316,7 @@ class Runner:
                     params=run.params_json,
                     targets=targets,
                     state=state,
+                    profile=profile_view,
                 )
 
                 task_start = time.perf_counter()
