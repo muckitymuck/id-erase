@@ -38,7 +38,7 @@ tasks:
     type: scrape.rendered
     input:
       target_id: spokeo
-      url_template: "/{{profile.first_name}}-{{profile.last_name}}/{{profile.city}}/{{profile.state}}"
+      url_template: "/{{profile.first_name}}-{{profile.last_name}}"
       wait_for: ".search-results, .result-card, [data-search-results]"
       extract:
         fields:
