@@ -66,6 +66,14 @@ class Runner:
             .all()
         )
         for candidate in candidates:
+            # A run parked on a pending approval cannot progress. Claiming it
+            # anyway and returning would starve every newer run behind it, so
+            # skip to the next candidate and let the queue keep moving.
+            if candidate.status == "blocked_for_approval" and self._has_pending_approval(
+                session, candidate.run_id
+            ):
+                continue
+
             updated = (
                 session.query(Run)
                 .filter(
@@ -87,6 +95,14 @@ class Runner:
                 session.commit()
                 return session.query(Run).filter(Run.run_id == candidate.run_id).one_or_none()
         return None
+
+    def _has_pending_approval(self, session: Session, run_id: str) -> bool:
+        return (
+            session.query(RunApproval)
+            .filter(RunApproval.run_id == run_id, RunApproval.status == "pending")
+            .count()
+            > 0
+        )
 
     def _renew_claim(self, session: Session, run: Run) -> bool:
         lease_until = datetime.utcnow() + timedelta(seconds=max(30, self._config.run_claim_ttl_seconds))
@@ -179,12 +195,9 @@ class Runner:
                 return
 
             if run.status == "blocked_for_approval":
-                pending = (
-                    session.query(RunApproval)
-                    .filter(RunApproval.run_id == run.run_id, RunApproval.status == "pending")
-                    .count()
-                )
-                if pending > 0:
+                # Defensive: _claim_next_run already skips these, so reaching
+                # here means the approval landed between the two checks.
+                if self._has_pending_approval(session, run.run_id):
                     self._clear_claim(session, run)
                     return
                 run.status = "queued"
