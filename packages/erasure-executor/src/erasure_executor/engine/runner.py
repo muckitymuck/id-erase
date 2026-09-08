@@ -238,6 +238,10 @@ class Runner:
             state["profile_data"] = profile_data
             profile_view = profile_template_view(profile_data)
 
+        # The task in flight, so a failure can be attributed to it rather than
+        # leaving its row stuck in "running" with no error.
+        current_row: RunTask | None = None
+
         try:
             for index, task in enumerate(plan.tasks):
                 if not self._renew_claim(session, run):
@@ -319,6 +323,7 @@ class Runner:
                     profile=profile_view,
                 )
 
+                current_row = row
                 task_start = time.perf_counter()
                 output = execute_task(
                     task_type=task.type,
@@ -363,6 +368,15 @@ class Runner:
             SCANS_TOTAL.labels(broker=run.plan_id, result="completed").inc()
 
         except Exception as exc:
+            # Attribute the failure to the task that caused it. Without this the
+            # row stays "running" forever, so per-task failure counts read as
+            # zero and the plan-health and failure-rate alerts can never fire.
+            if current_row is not None and current_row.status not in ("succeeded", "failed"):
+                current_row.status = "failed"
+                current_row.finished_at = datetime.utcnow()
+                current_row.error_message = str(exc)[:2000]
+                session.add(current_row)
+
             run.status = "failed"
             run.error_code = "TASK_EXECUTION_FAILED"
             run.error_message = str(exc)
