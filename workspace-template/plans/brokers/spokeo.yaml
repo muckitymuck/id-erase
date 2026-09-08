@@ -38,7 +38,10 @@ tasks:
     type: scrape.rendered
     input:
       target_id: spokeo
-      url_template: "/{{profile.first_name}}-{{profile.last_name}}"
+      # Spokeo scopes listings by location with the state spelled out. The
+      # unscoped /{First}-{Last} page returns only the first 30 of potentially
+      # hundreds of namesakes, so a real listing is usually not on it.
+      url_template: "/{{profile.first_name}}-{{profile.last_name}}/{{profile.state_name}}/{{profile.city_slug}}"
       # Verified against live markup 2026-09-08. Spokeo styles with Tailwind
       # utility classes and exposes no semantic class hooks, so extraction reads
       # the schema.org Person list the page publishes instead of scraping the DOM.

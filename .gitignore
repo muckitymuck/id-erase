@@ -13,3 +13,6 @@ build/
 .venv/
 venv/
 node_modules/
+
+# Claude Code local settings (machine-specific, not for the repo)
+.claude/settings.local.json

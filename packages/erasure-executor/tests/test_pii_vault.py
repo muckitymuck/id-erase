@@ -113,6 +113,35 @@ def test_profile_template_view_falls_back_to_first_address():
     assert profile_template_view(profile)["city"] == "Boston"
 
 
+def test_profile_template_view_expands_state_name():
+    """Brokers scope URLs by spelled-out state, so a code must expand."""
+    view = profile_template_view(SAMPLE_PROFILE)
+
+    assert view["state"] == "IL"
+    assert view["state_name"] == "Illinois"
+
+
+def test_profile_template_view_slugs_multiword_city():
+    profile = {
+        "full_name": "Jane Doe",
+        "addresses": [{"city": "New York", "state": "NY", "current": True}],
+    }
+    view = profile_template_view(profile)
+
+    assert view["city"] == "New York"
+    assert view["city_slug"] == "New-York"
+    assert view["state_name"] == "New-York"
+
+
+def test_state_full_name_passes_through_spelled_out_values():
+    from erasure_executor.engine.pii_vault import state_full_name
+
+    assert state_full_name("Illinois") == "Illinois"
+    assert state_full_name("new mexico") == "new-mexico"
+    assert state_full_name("il") == "Illinois"
+    assert state_full_name("") == ""
+
+
 def test_profile_template_view_handles_middle_name():
     view = profile_template_view({"full_name": "Jane Marie Doe"})
 

@@ -44,6 +44,38 @@ class PIIVault:
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+US_STATE_NAMES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
+    "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
+    "DC": "District-of-Columbia", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii",
+    "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+    "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine",
+    "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska",
+    "NV": "Nevada", "NH": "New-Hampshire", "NJ": "New-Jersey", "NM": "New-Mexico",
+    "NY": "New-York", "NC": "North-Carolina", "ND": "North-Dakota", "OH": "Ohio",
+    "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode-Island",
+    "SC": "South-Carolina", "SD": "South-Dakota", "TN": "Tennessee", "TX": "Texas",
+    "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
+    "WV": "West-Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+}
+
+
+def state_full_name(state: str) -> str:
+    """Expand a two-letter state code to the spelled-out form brokers use in URLs.
+
+    Spokeo scopes listings at /{First}-{Last}/{State}/{City} with the state
+    spelled out, so a profile storing "IL" needs "Illinois" to build the URL.
+    Values that are already spelled out pass through with spaces hyphenated.
+    """
+    if not state:
+        return ""
+    key = state.strip().upper()
+    if key in US_STATE_NAMES:
+        return US_STATE_NAMES[key]
+    return state.strip().replace(" ", "-")
+
+
 def profile_template_view(profile_data: dict) -> dict:
     """Flatten a decrypted profile into the fields broker plans reference.
 
@@ -70,7 +102,10 @@ def profile_template_view(profile_data: dict) -> dict:
         "first_name": first_name,
         "last_name": last_name,
         "city": str(current.get("city") or ""),
+        # Hyphenated for URL path segments; plain "city" stays intact for form fills.
+        "city_slug": str(current.get("city") or "").strip().replace(" ", "-"),
         "state": str(current.get("state") or ""),
+        "state_name": state_full_name(str(current.get("state") or "")),
         "street": str(current.get("street") or ""),
         "zip": str(current.get("zip") or current.get("postal_code") or ""),
         "date_of_birth": str(profile_data.get("date_of_birth") or ""),
