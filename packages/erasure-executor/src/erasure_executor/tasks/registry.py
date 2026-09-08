@@ -175,6 +175,26 @@ def _execute_scrape_rendered(task_input: dict[str, Any], ctx: TaskExecutionConte
     async def _run():
         try:
             page, status = await browser.navigate(url, wait_for=wait_for, timeout_ms=timeout_ms)
+
+            # A non-2xx response means we never got the page the plan asked for.
+            # Without this the task returns empty extractions and reads as
+            # "no listings found", which is indistinguishable from a broken plan.
+            if not 200 <= status < 300:
+                raise TaskExecutionError(
+                    f"browser.http_status url={url} status={status}",
+                    transient=is_transient_http(status),
+                    status_code=status,
+                )
+
+            # wait_for is the plan's assertion about the page's shape. navigate()
+            # only logs a warning when it times out, so re-check here: a missing
+            # gate means the selectors no longer match the broker's markup.
+            if wait_for and await page.query_selector(wait_for) is None:
+                raise TaskExecutionError(
+                    f"browser.selector_not_found url={url} selector={wait_for}",
+                    transient=False,
+                )
+
             html = await browser.get_html(page)
             extracted = None
 

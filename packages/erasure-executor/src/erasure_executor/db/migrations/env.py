@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -6,6 +7,14 @@ from sqlalchemy import engine_from_config, pool
 from erasure_executor.db.base import Base
 
 config = context.config
+
+# The deployed service resolves its DB URL from DATABASE_URL (see the
+# `env:DATABASE_URL` indirection in executor.config.yaml). Honour the same
+# source here so migrations reach the right host; alembic.ini's value stays
+# as the local-dev fallback.
+_env_url = os.environ.get("DATABASE_URL")
+if _env_url:
+    config.set_main_option("sqlalchemy.url", _env_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

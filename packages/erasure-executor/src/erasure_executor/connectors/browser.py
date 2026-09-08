@@ -11,6 +11,8 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 USER_AGENTS = [
@@ -114,15 +116,41 @@ class RobotsTxtChecker:
 
     @staticmethod
     def _fetch(origin: str) -> RobotFileParser | None:
+        """Fetch and parse robots.txt, or return None if it cannot be determined.
+
+        Deliberately avoids RobotFileParser.read(): it fetches with urllib's
+        default user agent, which broker CDNs commonly answer with 403, and it
+        converts that 403 into disallow_all=True *without raising*. That turns
+        "we could not read the policy" into "the policy forbids everything",
+        defeating the fail-open contract in is_allowed().
+        """
         robots_url = f"{origin}/robots.txt"
-        parser = RobotFileParser()
-        parser.set_url(robots_url)
         try:
-            parser.read()
-            return parser
+            response = httpx.get(
+                robots_url,
+                timeout=15,
+                follow_redirects=True,
+                headers={"User-Agent": random.choice(USER_AGENTS)},
+            )
         except Exception:
             logger.debug("robots_txt.fetch_failed origin=%s", origin)
             return None
+
+        if response.status_code in (401, 403):
+            # Blocked from reading the policy; cannot claim it disallows us.
+            logger.debug(
+                "robots_txt.unreadable origin=%s status=%s", origin, response.status_code
+            )
+            return None
+        if response.status_code >= 400:
+            # Absent robots.txt conventionally means unrestricted.
+            parser = RobotFileParser()
+            parser.parse([])
+            return parser
+
+        parser = RobotFileParser()
+        parser.parse(response.text.splitlines())
+        return parser
 
 
 _robots_checker = RobotsTxtChecker()
@@ -277,13 +305,24 @@ class RobotsTxtBlocked(Exception):
 
 
 def run_browser_task(coro):
-    """Helper to run an async browser task from sync code."""
+    """Helper to run an async browser task from sync code.
+
+    The RuntimeError guard covers *acquiring* a loop only. It must not wrap the
+    run itself: TaskExecutionError subclasses RuntimeError, so a broader guard
+    swallows every real task failure and retries an already-consumed coroutine,
+    reporting "cannot reuse already awaited coroutine" instead of the actual error.
+    """
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_running():
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor() as pool:
-                return pool.submit(asyncio.run, coro).result()
-        return loop.run_until_complete(coro)
     except RuntimeError:
+        loop = None
+
+    if loop is None:
         return asyncio.run(coro)
+
+    if loop.is_running():
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            return pool.submit(asyncio.run, coro).result()
+
+    return loop.run_until_complete(coro)

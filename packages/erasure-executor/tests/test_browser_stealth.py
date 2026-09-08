@@ -100,3 +100,56 @@ def test_robots_checker_fail_open():
     checker = RobotsTxtChecker()
     # This domain won't resolve, so _fetch returns None, is_allowed returns True
     assert checker.is_allowed("http://nonexistent-domain-12345.test/page") is True
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, text: str = ""):
+        self.status_code = status_code
+        self.text = text
+
+
+def _patch_robots_response(monkeypatch, response):
+    from erasure_executor.connectors import browser as browser_mod
+
+    monkeypatch.setattr(browser_mod.httpx, "get", lambda *a, **kw: response)
+
+
+SAMPLE_ROBOTS = "\n".join([
+    "User-agent: *",
+    "Disallow: /search",
+    "Disallow: /checkout",
+])
+
+
+def test_robots_checker_fail_open_on_403(monkeypatch):
+    """A 403 on robots.txt means the policy is unreadable, not that it forbids us.
+
+    Regression: RobotFileParser.read() turns a 403 into disallow_all=True without
+    raising, which silently blocked every URL on brokers whose CDN rejects
+    non-browser user agents.
+    """
+    _patch_robots_response(monkeypatch, _FakeResponse(403))
+    checker = RobotsTxtChecker()
+    assert checker.is_allowed("https://broker.test/Jane-Doe/Springfield/IL") is True
+
+
+def test_robots_checker_fail_open_on_401(monkeypatch):
+    _patch_robots_response(monkeypatch, _FakeResponse(401))
+    checker = RobotsTxtChecker()
+    assert checker.is_allowed("https://broker.test/anything") is True
+
+
+def test_robots_checker_missing_file_allows(monkeypatch):
+    """An absent robots.txt conventionally means unrestricted."""
+    _patch_robots_response(monkeypatch, _FakeResponse(404))
+    checker = RobotsTxtChecker()
+    assert checker.is_allowed("https://broker.test/anything") is True
+
+
+def test_robots_checker_enforces_rules_when_readable(monkeypatch):
+    """A readable robots.txt must still be obeyed — fail-open is not blanket-allow."""
+    _patch_robots_response(monkeypatch, _FakeResponse(200, SAMPLE_ROBOTS))
+    checker = RobotsTxtChecker()
+    assert checker.is_allowed("https://broker.test/search") is False
+    assert checker.is_allowed("https://broker.test/checkout") is False
+    assert checker.is_allowed("https://broker.test/Jane-Doe/Springfield/IL") is True
