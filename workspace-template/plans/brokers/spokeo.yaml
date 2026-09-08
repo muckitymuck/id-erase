@@ -39,13 +39,12 @@ tasks:
     input:
       target_id: spokeo
       url_template: "/{{profile.first_name}}-{{profile.last_name}}"
-      wait_for: ".search-results, .result-card, [data-search-results]"
+      # Verified against live markup 2026-09-08. Spokeo styles with Tailwind
+      # utility classes and exposes no semantic class hooks, so extraction reads
+      # the schema.org Person list the page publishes instead of scraping the DOM.
+      wait_for: '[data-testid="person-list"]'
       extract:
-        fields:
-          names: ".result-card .full-name, .search-result-item .name"
-          locations: ".result-card .location, .search-result-item .location"
-          ages: ".result-card .age, .search-result-item .age"
-          profile_urls: ".result-card a[href*='/p'] @href, .search-result-item a @href"
+        json_ld: '[data-testid="people-json-ld"]'
       screenshot: true
     timeout_ms: 30000
     max_attempts: 3

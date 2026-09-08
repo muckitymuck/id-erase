@@ -211,9 +211,26 @@ def _execute_scrape_rendered(task_input: dict[str, Any], ctx: TaskExecutionConte
             extracted = None
 
             if isinstance(extract_selectors, dict) and extract_selectors:
-                # Extract using selectors if a "fields" sub-dict exists
-                fields = extract_selectors.get("fields", extract_selectors)
-                extracted = await browser.extract(page, fields)
+                extracted = {}
+
+                # Prefer structured data when the plan points at a JSON-LD block.
+                json_ld_selector = extract_selectors.get("json_ld")
+                if json_ld_selector:
+                    node = await page.query_selector(json_ld_selector)
+                    if node is None:
+                        raise TaskExecutionError(
+                            f"browser.json_ld_not_found url={url} selector={json_ld_selector}",
+                            transient=False,
+                        )
+                    extracted.update(_json_ld_persons_to_fields(await node.text_content() or ""))
+
+                # A "fields" sub-dict holds CSS selectors; without one, and with no
+                # json_ld key, the whole mapping is treated as selectors as before.
+                fields = extract_selectors.get("fields")
+                if fields is None and not json_ld_selector:
+                    fields = extract_selectors
+                if fields:
+                    extracted.update(await browser.extract(page, fields))
 
             # Execute actions if defined (fill, click sequences)
             actions = task_input.get("actions", [])
@@ -595,6 +612,65 @@ def _execute_match_identity(task_input: dict[str, Any], ctx: TaskExecutionContex
             matched.append(result_dict)
 
     return {"matched": matched, "all_results": results, "count": len(matched)}
+
+
+def _json_ld_persons_to_fields(raw: str) -> dict[str, list[str]]:
+    """Parse a schema.org JSON-LD block into the field-list shape used downstream.
+
+    Brokers that publish structured data offer a far more durable extraction
+    surface than CSS selectors. Spokeo's markup is Tailwind utility classes with
+    no semantic hooks, so class-based selectors break on any redesign, while its
+    people-json-ld block is machine-readable data the site maintains on purpose.
+
+    Accepts a bare list of Person, a single Person, or an ItemList wrapper, and
+    emits keys that _build_listings_from_extracted already understands.
+    """
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+
+    if isinstance(data, dict):
+        data = data.get("itemListElement") or [data]
+    if not isinstance(data, list):
+        return {}
+
+    names: list[str] = []
+    locations: list[str] = []
+    urls: list[str] = []
+    relatives: list[str] = []
+
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        # ItemList entries wrap the subject in "item"; bare lists do not.
+        person = entry["item"] if isinstance(entry.get("item"), dict) else entry
+        if person.get("@type") not in (None, "Person"):
+            continue
+
+        names.append(str(person.get("name") or ""))
+        urls.append(str(person.get("url") or ""))
+
+        locality = ""
+        home = person.get("homeLocation") or []
+        if isinstance(home, list) and home and isinstance(home[0], dict):
+            address = home[0].get("address") or {}
+            parts = [address.get("addressLocality"), address.get("addressRegion")]
+            locality = ", ".join(str(p) for p in parts if p)
+        locations.append(locality)
+
+        related = person.get("relatedTo") or []
+        relatives.append(
+            ", ".join(
+                str(r.get("name"))
+                for r in related
+                if isinstance(r, dict) and r.get("name")
+            )
+        )
+
+    if not names:
+        return {}
+    return {"names": names, "locations": locations, "urls": urls, "relatives": relatives}
 
 
 def _build_listings_from_extracted(extracted: dict[str, Any]) -> list[dict[str, Any]]:
